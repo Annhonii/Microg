@@ -6,25 +6,36 @@ package org.microg.gms.auth.login;
 
 import android.accounts.Account;
 import android.accounts.AccountManager;
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PersistableBundle;
 import android.text.InputType;
+import android.text.format.DateUtils;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.fragment.app.Fragment;
+import androidx.preference.Preference;
+import androidx.preference.PreferenceCategory;
+import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.PreferenceScreen;
+
+import com.google.android.gms.R;
+import com.google.android.material.appbar.CollapsingToolbarLayout;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 import org.microg.gms.auth.AuthConstants;
 import org.microg.gms.auth.AuthManager;
@@ -47,93 +58,133 @@ import static org.microg.gms.gcm.ExtensionsKt.KEY_GCM_REGISTER_ACCOUNT_NAME;
  * Add an account from a master token (aas_et/...), and export the token of an existing account.
  * Must stay android:exported="false".
  */
-public class TokenLoginActivity extends Activity {
+public class TokenLoginActivity extends AppCompatActivity {
     private static final String TAG = "GmsTokenLogin";
     private static final int REQUEST_UNLOCK = 1;
     private static final int REQUEST_CONTACTS = 2;
-
-    private EditText email;
-    private EditText token;
-    private Button login;
-    private Account pendingExport;
-    private TextView status;
-    private boolean setupOnly;
     static final String EXTRA_SETUP_CONTACTS = "setup_contacts";
+
+    private Account pendingExport;
+    private boolean setupOnly;
+    private boolean loggingIn;
+    private Object syncListener;
+
+    /** Same look as the other microG settings screens. */
+    public static class ScreenFragment extends PreferenceFragmentCompat {
+        @Override
+        public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
+            setPreferenceScreen(getPreferenceManager().createPreferenceScreen(requireContext()));
+        }
+
+        @Override
+        public void onResume() {
+            super.onResume();
+            refresh();
+        }
+
+        void refresh() {
+            TokenLoginActivity activity = (TokenLoginActivity) getActivity();
+            PreferenceScreen screen = getPreferenceScreen();
+            if (activity == null || screen == null) return;
+            screen.removeAll();
+            Account[] accounts = AccountManager.get(activity).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE);
+
+            PreferenceCategory add = category(screen, "Sign in");
+            row(add, "Add account with token", "Use an email and master token", activity::showLoginDialog);
+
+            if (accounts.length == 0) return;
+            PreferenceCategory export = category(screen, "Export token");
+            for (Account account : accounts) {
+                row(export, account.name, "Tap to view or copy the token", () -> activity.confirmUnlock(account));
+            }
+
+            PreferenceCategory sync = category(screen, "Contacts sync");
+            row(sync, "Sync contacts now", "Also runs automatically", activity::syncContacts);
+            for (Account account : accounts) {
+                row(sync, account.name, activity.statusText(account), null);
+            }
+        }
+
+        private PreferenceCategory category(PreferenceScreen screen, String title) {
+            PreferenceCategory category = new PreferenceCategory(screen.getContext());
+            category.setTitle(title);
+            category.setIconSpaceReserved(false);
+            screen.addPreference(category);
+            return category;
+        }
+
+        private void row(PreferenceCategory category, String title, String summary, Runnable action) {
+            Preference preference = new Preference(category.getContext());
+            preference.setTitle(title);
+            preference.setSummary(summary);
+            preference.setIconSpaceReserved(false);
+            preference.setSelectable(action != null);
+            if (action != null) preference.setOnPreferenceClickListener(p -> {
+                action.run();
+                return true;
+            });
+            category.addPreference(preference);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        setTitle("Token login");
+        setContentView(R.layout.activity_token_login);
+        setSupportActionBar(findViewById(R.id.toolbar));
+        getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+        CollapsingToolbarLayout header = findViewById(R.id.collapsing_toolbar);
+        header.setTitle("Token login / export");
+        if (savedInstanceState == null) {
+            getSupportFragmentManager().beginTransaction()
+                    .replace(R.id.token_login_content, new ScreenFragment())
+                    .commit();
+        }
         if (getIntent().getBooleanExtra(EXTRA_SETUP_CONTACTS, false)) {
             setupOnly = true;
-            status = new TextView(this);
-            setContentView(status);
             if (savedInstanceState == null) syncContacts();
-            return;
         }
+    }
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        layout.setPadding(pad, pad, pad, pad);
-
-        email = new EditText(this);
-        email.setHint("Email");
-        email.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-        layout.addView(email);
-
-        token = new EditText(this);
-        token.setHint("Master token (aas_et/...)");
-        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        if (Build.VERSION.SDK_INT >= 26) token.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        layout.addView(token);
-
-        login = new Button(this);
-        login.setText("Login");
-        login.setOnClickListener(v -> startLogin());
-        layout.addView(login);
-
-        TextView warning = new TextView(this);
-        warning.setText("\nThis token gives full access to your Google account. Never share it.\n");
-        layout.addView(warning);
-
-        for (Account account : AccountManager.get(this).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE)) {
-            Button export = new Button(this);
-            export.setAllCaps(false);
-            export.setText("Export token: " + account.name);
-            export.setOnClickListener(v -> confirmUnlock(account));
-            layout.addView(export);
-        }
-
-        Button contacts = new Button(this);
-        contacts.setText("Sync contacts now");
-        contacts.setOnClickListener(v -> syncContacts());
-        layout.addView(contacts);
-
-        status = new TextView(this);
-        layout.addView(status);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true);
-        scroll.addView(layout);
-        setContentView(scroll);
+    @Override
+    public boolean onSupportNavigateUp() {
+        finish();
+        return true;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        showStatus();
+        syncListener = ContentResolver.addStatusChangeListener(
+                ContentResolver.SYNC_OBSERVER_TYPE_ACTIVE, which -> runOnUiThread(this::refreshScreen));
     }
 
-    private void showStatus() {
-        StringBuilder text = new StringBuilder();
-        for (Account account : AccountManager.get(this).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE)) {
-            ContactSyncPreferences prefs = new ContactSyncPreferences(this, account);
-            text.append(account.name).append(": ").append(prefs.getStatus().isEmpty() ? "not synced yet" : prefs.getStatus())
-                    .append(' ').append(prefs.getDiagnostic()).append('\n');
+    @Override
+    protected void onPause() {
+        if (syncListener != null) ContentResolver.removeStatusChangeListener(syncListener);
+        syncListener = null;
+        super.onPause();
+    }
+
+    private void refreshScreen() {
+        Fragment fragment = getSupportFragmentManager().findFragmentById(R.id.token_login_content);
+        if (fragment instanceof ScreenFragment && fragment.isResumed()) ((ScreenFragment) fragment).refresh();
+    }
+
+    private String statusText(Account account) {
+        ContactSyncPreferences prefs = new ContactSyncPreferences(this, account);
+        if (ContentResolver.isSyncActive(account, ContactSyncPreferences.AUTHORITY)) return "Syncing...";
+        String status = prefs.getStatus();
+        if (status.isEmpty()) return "Not synced yet";
+        if (status.equals("success")) {
+            return "Up to date, " + DateUtils.getRelativeTimeSpanString(prefs.getLastSuccess());
         }
-        status.setText(text);
+        return "Problem: " + status + " " + prefs.getDiagnostic();
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
     private void syncContacts() {
@@ -148,22 +199,52 @@ public class TokenLoginActivity extends Activity {
         }
         toast("Contacts sync started");
         if (setupOnly) finish();
+        else refreshScreen();
     }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == REQUEST_CONTACTS && results.length > 0
                 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) syncContacts();
         else if (setupOnly) finish();
     }
 
-    private void toast(String text) {
-        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    private TextInputLayout field(Context context, LinearLayout parent, String hint, int inputType) {
+        TextInputLayout layout = new TextInputLayout(context);
+        layout.setHint(hint);
+        TextInputEditText edit = new TextInputEditText(layout.getContext());
+        edit.setInputType(inputType);
+        if (Build.VERSION.SDK_INT >= 26) edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        layout.addView(edit);
+        parent.addView(layout);
+        return layout;
     }
 
-    private void startLogin() {
-        String name = email.getText().toString().trim();
-        String master = token.getText().toString().trim();
+    private void showLoginDialog() {
+        if (loggingIn) return;
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this);
+        LinearLayout form = new LinearLayout(builder.getContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (24 * getResources().getDisplayMetrics().density);
+        form.setPadding(pad, pad / 3, pad, 0);
+        TextInputLayout email = field(builder.getContext(), form, "Email",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        TextInputLayout token = field(builder.getContext(), form, "Master token (aas_et/...)",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        token.setEndIconMode(TextInputLayout.END_ICON_PASSWORD_TOGGLE);
+        builder.setTitle("Add account with token")
+                .setMessage("This token gives full access to your Google account. Never share it.")
+                .setView(form)
+                .setPositiveButton("Sign in", (dialog, which) -> startLogin(
+                        String.valueOf(email.getEditText().getText()).trim(),
+                        String.valueOf(token.getEditText().getText()).trim()))
+                .setNegativeButton("Cancel", null)
+                .show()
+                .getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    private void startLogin(String name, String master) {
         if (!name.contains("@") || !master.startsWith("aas_et/")) {
             toast("Enter an email and a token starting with aas_et/");
             return;
@@ -176,18 +257,17 @@ public class TokenLoginActivity extends Activity {
                 return;
             }
         }
-        login.setEnabled(false);
-        toast("Logging in...");
+        loggingIn = true;
+        toast("Signing in...");
         new Thread(() -> {
             String error = addAccount(accountManager, account, master);
             runOnUiThread(() -> {
+                loggingIn = false;
                 if (error == null) {
                     toast("Account added");
-                    setupOnly = true;
                     syncContacts();
                 } else {
-                    login.setEnabled(true);
-                    toast("Login failed: " + error);
+                    toast("Sign in failed: " + error);
                 }
             });
         }).start();
@@ -268,7 +348,7 @@ public class TokenLoginActivity extends Activity {
             toast("No token stored");
             return;
         }
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this)
                 .setTitle("Master token")
                 .setMessage(master)
                 .setPositiveButton("Copy", (dialog, which) -> copy(master))
