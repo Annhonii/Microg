@@ -9,14 +9,12 @@ import android.accounts.AccountManager;
 import android.app.KeyguardManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PersistableBundle;
 import android.text.InputType;
-import android.text.format.DateUtils;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
@@ -25,7 +23,6 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.fragment.app.Fragment;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceFragmentCompat;
@@ -68,7 +65,6 @@ public class TokenLoginActivity extends AppCompatActivity {
     private Account pendingExport;
     private boolean setupOnly;
     private boolean loggingIn;
-    private Object syncListener;
 
     /** A row with a "Copy token" button on the side, once an account exists. */
     private static class CopyTokenPreference extends Preference {
@@ -121,13 +117,6 @@ public class TokenLoginActivity extends AppCompatActivity {
                 return true;
             });
             add.addPreference(withToken);
-
-            if (accounts.length == 0) return;
-            PreferenceCategory sync = category(screen, "Contacts sync");
-            row(sync, "Sync contacts now", "Also runs automatically", activity::syncContacts);
-            for (Account account : accounts) {
-                row(sync, account.name, activity.statusText(account), null);
-            }
         }
 
         private PreferenceCategory category(PreferenceScreen screen, String title) {
@@ -178,25 +167,6 @@ public class TokenLoginActivity extends AppCompatActivity {
         return true;
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        syncListener = ContentResolver.addStatusChangeListener(
-                ContentResolver.SYNC_OBSERVER_TYPE_ACTIVE, which -> runOnUiThread(this::refreshScreen));
-    }
-
-    @Override
-    protected void onPause() {
-        if (syncListener != null) ContentResolver.removeStatusChangeListener(syncListener);
-        syncListener = null;
-        super.onPause();
-    }
-
-    private void refreshScreen() {
-        Fragment fragment = getSupportFragmentManager().findFragmentById(R.id.token_login_content);
-        if (fragment instanceof ScreenFragment && fragment.isResumed()) ((ScreenFragment) fragment).refresh();
-    }
-
     private void chooseExport(Account[] accounts) {
         if (accounts.length == 1) {
             confirmUnlock(accounts[0]);
@@ -210,21 +180,11 @@ public class TokenLoginActivity extends AppCompatActivity {
                 .show();
     }
 
-    private String statusText(Account account) {
-        ContactSyncPreferences prefs = new ContactSyncPreferences(this, account);
-        if (ContentResolver.isSyncActive(account, ContactSyncPreferences.AUTHORITY)) return "Syncing...";
-        String status = prefs.getStatus();
-        if (status.isEmpty()) return "Not synced yet";
-        if (status.equals("success")) {
-            return "Up to date, " + DateUtils.getRelativeTimeSpanString(prefs.getLastSuccess());
-        }
-        return "Problem: " + status + " " + prefs.getDiagnostic();
-    }
-
     private void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
+    /** Runs once after sign-in: asks for the contacts permission and starts the first sync. */
     private void syncContacts() {
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.WRITE_CONTACTS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -235,9 +195,7 @@ public class TokenLoginActivity extends AppCompatActivity {
         for (Account account : AccountManager.get(this).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE)) {
             new ContactSyncPreferences(this, account).configure(SyncMode.TWO_WAY, 0L, null, true);
         }
-        toast("Contacts sync started");
         if (setupOnly) finish();
-        else refreshScreen();
     }
 
     @Override
@@ -304,6 +262,9 @@ public class TokenLoginActivity extends AppCompatActivity {
                 if (error == null) {
                     toast("Account added");
                     syncContacts();
+                    for (androidx.fragment.app.Fragment fragment : getSupportFragmentManager().getFragments()) {
+                        if (fragment instanceof ScreenFragment && fragment.isResumed()) ((ScreenFragment) fragment).refresh();
+                    }
                 } else {
                     toast("Sign in failed: " + error);
                 }
