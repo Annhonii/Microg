@@ -203,6 +203,13 @@ jobs:
 
           for module in ("people-sync", "people-sync-android"):
               shutil.copytree(f"_oxy/{module}", module, ignore=shutil.ignore_patterns("test", "androidTest", "tools"))
+          # no hourly sync: only on local save/delete, or manually
+          engine = pathlib.Path("people-sync-android/src/main/kotlin/org/microg/gms/people/ContactSyncPreferences.kt")
+          s = engine.read_text()
+          hourly = "ContentResolver.addPeriodicSync(account, AUTHORITY, Bundle.EMPTY, 3600)"
+          if s.count(hourly) != 2:
+              raise SystemExit("Patch failed: ContactSyncPreferences.kt")
+          engine.write_text(s.replace(hourly, "ContentResolver.removePeriodicSync(account, AUTHORITY, Bundle.EMPTY)"))
           with open("settings.gradle", "a") as f:
               f.write("include ':people-sync'\ninclude ':people-sync-android'\n")
           insert_before(core + "build.gradle", "    implementation project(':play-services-cast-core')",

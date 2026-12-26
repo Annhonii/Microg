@@ -123,7 +123,7 @@ public class TokenLoginActivity extends AppCompatActivity {
             if (accounts.length == 0) return;
             ButtonPreference note = new ButtonPreference(screen.getContext(), R.layout.pref_sync_button, R.id.token_sync,
                     activity::syncNow);
-            note.setSummary("Saved or deleted contacts on another device? They arrive within about an hour, or sync now.");
+            note.setSummary("Saved or deleted contacts on another device? Tap to sync them.");
             note.setIconSpaceReserved(false);
             note.setSelectable(false);
             screen.addPreference(note);
