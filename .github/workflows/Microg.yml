@@ -143,6 +143,7 @@ jobs:
 
           shutil.copy("_self/patches/TokenLoginActivity.java", main + "java/org/microg/gms/auth/login/")
           shutil.copy("_self/patches/activity_token_login.xml", main + "res/layout/")
+          shutil.copy("_self/patches/pref_copy_token.xml", main + "res/layout/")
 
           # after a normal sign-in, ask for the contacts permission and start syncing
           insert_before(main + "java/org/microg/gms/auth/login/LoginActivity.java",
@@ -159,24 +160,14 @@ jobs:
               '            android:theme="@style/Theme.App" />\n'
               '    ')
 
-          insert_before(main + "res/xml/preferences_accounts.xml",
-              '</PreferenceCategory>\n    <PreferenceCategory\n        android:key="prefcat_account_settings"',
-              '    <Preference\n'
-              '            android:order="11"\n'
-              '            android:title="Token login / export"\n'
-              '            app:iconSpaceReserved="false">\n'
-              '            <intent\n'
-              '                android:targetClass="org.microg.gms.auth.login.TokenLoginActivity"\n'
-              '                android:targetPackage="com.google.android.gms" />\n'
-              '        </Preference>\n    ')
-
-          # the account list keeps the fixed entries: now 3 instead of 2
-          fragment = pathlib.Path(main + "kotlin/org/microg/gms/ui/AccountsFragment.kt")
-          s = fragment.read_text()
-          if s.count("preferenceCount > 2") != 1:
-              raise SystemExit("Patch failed: AccountsFragment.kt")
-          fragment.write_text(s.replace("preferenceCount > 2", "preferenceCount > 3"))
-          changed.append(str(fragment))
+          # "Add account" opens the chooser: manual or token sign-in
+          prefs = pathlib.Path(main + "res/xml/preferences_accounts.xml")
+          s = prefs.read_text()
+          if s.count("org.microg.gms.auth.login.LoginActivity") != 1:
+              raise SystemExit("Patch failed: preferences_accounts.xml")
+          prefs.write_text(s.replace("org.microg.gms.auth.login.LoginActivity",
+                                     "org.microg.gms.auth.login.TokenLoginActivity"))
+          changed.append(str(prefs))
 
           subprocess.run(["git", "update-index", "--assume-unchanged", *changed], check=True)
           PY

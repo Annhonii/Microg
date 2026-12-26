@@ -30,6 +30,7 @@ import androidx.preference.Preference;
 import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceScreen;
+import androidx.preference.PreferenceViewHolder;
 
 import com.google.android.gms.R;
 import com.google.android.material.appbar.CollapsingToolbarLayout;
@@ -69,6 +70,24 @@ public class TokenLoginActivity extends AppCompatActivity {
     private boolean loggingIn;
     private Object syncListener;
 
+    /** A row with a "Copy token" button on the side, once an account exists. */
+    private static class CopyTokenPreference extends Preference {
+        private final Runnable copy;
+
+        CopyTokenPreference(Context context, Runnable copy) {
+            super(context);
+            this.copy = copy;
+            if (copy != null) setWidgetLayoutResource(R.layout.pref_copy_token);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull PreferenceViewHolder holder) {
+            super.onBindViewHolder(holder);
+            View button = holder.findViewById(R.id.copy_token);
+            if (button != null) button.setOnClickListener(v -> copy.run());
+        }
+    }
+
     /** Same look as the other microG settings screens. */
     public static class ScreenFragment extends PreferenceFragmentCompat {
         @Override
@@ -90,14 +109,20 @@ public class TokenLoginActivity extends AppCompatActivity {
             Account[] accounts = AccountManager.get(activity).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE);
 
             PreferenceCategory add = category(screen, "Sign in");
-            row(add, "Add account with token", "Use an email and master token", activity::showLoginDialog);
+            row(add, "Sign in manually", "Use your email and password",
+                    () -> startActivity(new Intent(activity, LoginActivity.class)));
+            CopyTokenPreference withToken = new CopyTokenPreference(add.getContext(),
+                    accounts.length == 0 ? null : () -> activity.chooseExport(accounts));
+            withToken.setTitle("Sign in with token");
+            withToken.setSummary("Use your email and master token");
+            withToken.setIconSpaceReserved(false);
+            withToken.setOnPreferenceClickListener(p -> {
+                activity.showLoginDialog();
+                return true;
+            });
+            add.addPreference(withToken);
 
             if (accounts.length == 0) return;
-            PreferenceCategory export = category(screen, "Export token");
-            for (Account account : accounts) {
-                row(export, account.name, "Tap to view or copy the token", () -> activity.confirmUnlock(account));
-            }
-
             PreferenceCategory sync = category(screen, "Contacts sync");
             row(sync, "Sync contacts now", "Also runs automatically", activity::syncContacts);
             for (Account account : accounts) {
@@ -135,7 +160,7 @@ public class TokenLoginActivity extends AppCompatActivity {
         setSupportActionBar(findViewById(R.id.toolbar));
         getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         CollapsingToolbarLayout header = findViewById(R.id.collapsing_toolbar);
-        header.setTitle("Token login / export");
+        header.setTitle("Add Google account");
         if (savedInstanceState == null) {
             getSupportFragmentManager().beginTransaction()
                     .replace(R.id.token_login_content, new ScreenFragment())
@@ -170,6 +195,19 @@ public class TokenLoginActivity extends AppCompatActivity {
     private void refreshScreen() {
         Fragment fragment = getSupportFragmentManager().findFragmentById(R.id.token_login_content);
         if (fragment instanceof ScreenFragment && fragment.isResumed()) ((ScreenFragment) fragment).refresh();
+    }
+
+    private void chooseExport(Account[] accounts) {
+        if (accounts.length == 1) {
+            confirmUnlock(accounts[0]);
+            return;
+        }
+        String[] names = new String[accounts.length];
+        for (int i = 0; i < accounts.length; i++) names[i] = accounts[i].name;
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Copy token of")
+                .setItems(names, (dialog, which) -> confirmUnlock(accounts[which]))
+                .show();
     }
 
     private String statusText(Account account) {
@@ -348,13 +386,7 @@ public class TokenLoginActivity extends AppCompatActivity {
             toast("No token stored");
             return;
         }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Master token")
-                .setMessage(master)
-                .setPositiveButton("Copy", (dialog, which) -> copy(master))
-                .setNegativeButton("Close", null)
-                .show()
-                .getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        copy(master);
     }
 
     private void copy(String master) {
@@ -365,6 +397,6 @@ public class TokenLoginActivity extends AppCompatActivity {
             clip.getDescription().setExtras(extras);
         }
         ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(clip);
-        toast("Copied");
+        toast("Token copied. Never share it.");
     }
 }
