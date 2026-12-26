@@ -144,6 +144,8 @@ jobs:
           shutil.copy("_self/patches/TokenLoginActivity.java", main + "java/org/microg/gms/auth/login/")
           shutil.copy("_self/patches/activity_token_login.xml", main + "res/layout/")
           shutil.copy("_self/patches/pref_copy_token.xml", main + "res/layout/")
+          shutil.copy("_self/patches/pref_sync_button.xml", main + "res/layout/")
+          shutil.copy("_self/patches/ic_token_sync.xml", main + "res/drawable/")
 
           # after a normal sign-in, ask for the contacts permission and start syncing
           insert_before(main + "java/org/microg/gms/auth/login/LoginActivity.java",

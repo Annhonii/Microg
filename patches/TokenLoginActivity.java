@@ -66,21 +66,23 @@ public class TokenLoginActivity extends AppCompatActivity {
     private boolean setupOnly;
     private boolean loggingIn;
 
-    /** A row with a "Copy token" button on the side, once an account exists. */
-    private static class CopyTokenPreference extends Preference {
-        private final Runnable copy;
+    /** A row with a small button on the side. */
+    private static class ButtonPreference extends Preference {
+        private final int buttonId;
+        private final Runnable action;
 
-        CopyTokenPreference(Context context, Runnable copy) {
+        ButtonPreference(Context context, int layout, int buttonId, Runnable action) {
             super(context);
-            this.copy = copy;
-            if (copy != null) setWidgetLayoutResource(R.layout.pref_copy_token);
+            this.buttonId = buttonId;
+            this.action = action;
+            if (action != null) setWidgetLayoutResource(layout);
         }
 
         @Override
         public void onBindViewHolder(@NonNull PreferenceViewHolder holder) {
             super.onBindViewHolder(holder);
-            View button = holder.findViewById(R.id.copy_token);
-            if (button != null) button.setOnClickListener(v -> copy.run());
+            View button = holder.findViewById(buttonId);
+            if (button != null) button.setOnClickListener(v -> action.run());
         }
     }
 
@@ -107,7 +109,7 @@ public class TokenLoginActivity extends AppCompatActivity {
             PreferenceCategory add = category(screen, "Sign in");
             row(add, "Sign in manually", "Use your email and password",
                     () -> startActivity(new Intent(activity, LoginActivity.class)));
-            CopyTokenPreference withToken = new CopyTokenPreference(add.getContext(),
+            ButtonPreference withToken = new ButtonPreference(add.getContext(), R.layout.pref_copy_token, R.id.copy_token,
                     accounts.length == 0 ? null : () -> activity.chooseExport(accounts));
             withToken.setTitle("Sign in with token");
             withToken.setSummary("Use your email and master token");
@@ -117,6 +119,14 @@ public class TokenLoginActivity extends AppCompatActivity {
                 return true;
             });
             add.addPreference(withToken);
+
+            if (accounts.length == 0) return;
+            ButtonPreference note = new ButtonPreference(screen.getContext(), R.layout.pref_sync_button, R.id.token_sync,
+                    activity::syncNow);
+            note.setSummary("Saved or deleted contacts on another device? They arrive within about an hour, or sync now.");
+            note.setIconSpaceReserved(false);
+            note.setSelectable(false);
+            screen.addPreference(note);
         }
 
         private PreferenceCategory category(PreferenceScreen screen, String title) {
@@ -182,6 +192,12 @@ public class TokenLoginActivity extends AppCompatActivity {
 
     private void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
+    private void syncNow() {
+        syncContacts();
+        if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(android.Manifest.permission.WRITE_CONTACTS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) toast("Syncing contacts");
     }
 
     /** Runs once after sign-in: asks for the contacts permission and starts the first sync. */
