@@ -115,6 +115,62 @@ jobs:
           print("\n".join(sorted(changed)))
           PY
 
+      - name: Checkout our patches
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/checkout@v7
+        with:
+          path: _self
+
+      - name: Add token login and export
+        if: steps.tag.outputs.skip != 'true'
+        run: |
+          python3 - <<'PY'
+          import pathlib, shutil, subprocess
+
+          main = "play-services-core/src/main/"
+          changed = []
+
+          def insert_before(path, anchor, text):
+              p = pathlib.Path(path)
+              s = p.read_text()
+              if s.count(anchor) != 1:
+                  raise SystemExit(f"Patch failed: {path}: {anchor!r}: expected 1, got {s.count(anchor)}")
+              p.write_text(s.replace(anchor, text + anchor))
+              changed.append(path)
+
+          shutil.copy("_self/patches/TokenLoginActivity.java", main + "java/org/microg/gms/auth/login/")
+
+          insert_before(main + "AndroidManifest.xml", "</application>",
+              '<activity\n'
+              '            android:name="org.microg.gms.auth.login.TokenLoginActivity"\n'
+              '            android:exported="false"\n'
+              '            android:process=":ui"\n'
+              '            android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar" />\n'
+              '    ')
+
+          insert_before(main + "res/xml/preferences_accounts.xml",
+              '</PreferenceCategory>\n    <PreferenceCategory\n        android:key="prefcat_account_settings"',
+              '    <Preference\n'
+              '            android:order="11"\n'
+              '            android:title="Token login / export"\n'
+              '            app:iconSpaceReserved="false">\n'
+              '            <intent\n'
+              '                android:targetClass="org.microg.gms.auth.login.TokenLoginActivity"\n'
+              '                android:targetPackage="com.google.android.gms" />\n'
+              '        </Preference>\n    ')
+
+          # the account list keeps the fixed entries: now 3 instead of 2
+          fragment = pathlib.Path(main + "kotlin/org/microg/gms/ui/AccountsFragment.kt")
+          s = fragment.read_text()
+          if s.count("preferenceCount > 2") != 1:
+              raise SystemExit("Patch failed: AccountsFragment.kt")
+          fragment.write_text(s.replace("preferenceCount > 2", "preferenceCount > 3"))
+          changed.append(str(fragment))
+
+          subprocess.run(["git", "update-index", "--assume-unchanged", *changed], check=True)
+          PY
+          rm -rf _self
+
       - name: Setup Java
         if: steps.tag.outputs.skip != 'true'
         uses: actions/setup-java@v6
@@ -174,5 +230,5 @@ jobs:
           else
             gh release create "$TAG" dist/*.apk -R "$GITHUB_REPOSITORY" \
               --title "microG $TAG (no location)" \
-              --notes "Upstream $TAG with all location access removed."
+              --notes "Upstream $TAG with all location access removed, plus token login/export."
           fi
