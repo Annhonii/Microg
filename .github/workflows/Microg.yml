@@ -143,6 +143,14 @@ jobs:
 
           shutil.copy("_self/patches/TokenLoginActivity.java", main + "java/org/microg/gms/auth/login/")
 
+          # after a normal sign-in, ask for the contacts permission and start syncing
+          insert_before(main + "java/org/microg/gms/auth/login/LoginActivity.java",
+              "notifyGcmGroupUpdate(account.name);\n",
+              'startActivity(new Intent(LoginActivity.this, TokenLoginActivity.class)\n'
+              '                                .putExtra(TokenLoginActivity.EXTRA_SETUP_CONTACTS, true)\n'
+              '                                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK));\n'
+              '                        ')
+
           insert_before(main + "AndroidManifest.xml", "</application>",
               '<activity\n'
               '            android:name="org.microg.gms.auth.login.TokenLoginActivity"\n'

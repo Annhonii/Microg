@@ -57,12 +57,21 @@ public class TokenLoginActivity extends Activity {
     private Button login;
     private Account pendingExport;
     private TextView status;
+    private boolean setupOnly;
+    static final String EXTRA_SETUP_CONTACTS = "setup_contacts";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         setTitle("Token login");
+        if (getIntent().getBooleanExtra(EXTRA_SETUP_CONTACTS, false)) {
+            setupOnly = true;
+            status = new TextView(this);
+            setContentView(status);
+            if (savedInstanceState == null) syncContacts();
+            return;
+        }
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -137,13 +146,15 @@ public class TokenLoginActivity extends Activity {
         for (Account account : AccountManager.get(this).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE)) {
             new ContactSyncPreferences(this, account).configure(SyncMode.TWO_WAY, 0L, null, true);
         }
-        toast("Sync started. Reopen this screen to see the status.");
+        toast("Contacts sync started");
+        if (setupOnly) finish();
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         if (requestCode == REQUEST_CONTACTS && results.length > 0
                 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) syncContacts();
+        else if (setupOnly) finish();
     }
 
     private void toast(String text) {
@@ -172,7 +183,8 @@ public class TokenLoginActivity extends Activity {
             runOnUiThread(() -> {
                 if (error == null) {
                     toast("Account added");
-                    finish();
+                    setupOnly = true;
+                    syncContacts();
                 } else {
                     login.setEnabled(true);
                     toast("Login failed: " + error);
