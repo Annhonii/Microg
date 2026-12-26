@@ -1,6 +1,9 @@
 name: "microG weekly patched build"
 
 on:
+  push:
+    branches: [main]
+    paths: ["patches/**", ".github/workflows/**"]
   schedule:
     - cron: "30 21 * * 6"   # Sunday 03:00 IST
   workflow_dispatch:
@@ -33,7 +36,7 @@ jobs:
         id: tag
         env:
           GH_TOKEN: ${{ github.token }}
-          FORCE: ${{ inputs.force }}
+          FORCE: ${{ inputs.force || github.event_name == 'push' }}
         run: |
           TAG=$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9.]+$' | sed -n 1p)
           test -n "$TAG"
@@ -144,7 +147,6 @@ jobs:
               '<activity\n'
               '            android:name="org.microg.gms.auth.login.TokenLoginActivity"\n'
               '            android:exported="false"\n'
-              '            android:process=":ui"\n'
               '            android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar" />\n'
               '    ')
 
@@ -169,7 +171,71 @@ jobs:
 
           subprocess.run(["git", "update-index", "--assume-unchanged", *changed], check=True)
           PY
-          rm -rf _self
+
+      - name: Checkout contacts sync engine (pinned)
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: useoxygen/microg-gmscore
+          ref: 4b8aaff9fabf66ba667b815ab7c88aaf22e32c99
+          path: _oxy
+
+      - name: Add contacts sync
+        if: steps.tag.outputs.skip != 'true'
+        run: |
+          python3 - <<'PY'
+          import pathlib, shutil, subprocess
+
+          core = "play-services-core/"
+          people = core + "src/main/kotlin/org/microg/gms/people/"
+          stub = core + "src/main/java/org/microg/gms/people/ContactSyncService.java"
+          manifest = core + "src/main/AndroidManifest.xml"
+          changed = ["settings.gradle", core + "build.gradle", manifest, stub]
+
+          def insert_before(path, anchor, text):
+              p = pathlib.Path(path)
+              s = p.read_text()
+              if s.count(anchor) != 1:
+                  raise SystemExit(f"Patch failed: {path}: {anchor!r}: expected 1, got {s.count(anchor)}")
+              p.write_text(s.replace(anchor, text + anchor))
+
+          for module in ("people-sync", "people-sync-android"):
+              shutil.copytree(f"_oxy/{module}", module, ignore=shutil.ignore_patterns("test", "androidTest", "tools"))
+          with open("settings.gradle", "a") as f:
+              f.write("include ':people-sync'\ninclude ':people-sync-android'\n")
+          insert_before(core + "build.gradle", "    implementation project(':play-services-cast-core')",
+              "    implementation project(':people-sync')\n"
+              "    implementation project(':people-sync-android')\n"
+              '    implementation "com.squareup.okhttp3:okhttp:$okHttpVersion"\n')
+
+          # show contacts sync in Android's account settings and in contacts apps
+          adapter = core + "src/main/res/xml/contact_syncadapter.xml"
+          x = pathlib.Path(adapter).read_text()
+          if x.count('android:userVisible="false"') != 1:
+              raise SystemExit("Patch failed: contact_syncadapter.xml")
+          pathlib.Path(adapter).write_text(x.replace('android:userVisible="false"', 'android:userVisible="true"\n              android:supportsUploading="true"'))
+          changed.append(adapter)
+
+          # replace microG's empty sync adapter
+          subprocess.run(["git", "update-index", "--assume-unchanged", *changed], check=True)
+          pathlib.Path(stub).unlink()
+          pathlib.Path(people).mkdir(parents=True, exist_ok=True)
+          for name in ("ContactSyncService.kt", "ContactSyncAccountsReceiver.kt"):
+              shutil.copy("_self/patches/contacts/" + name, people)
+
+          insert_before(manifest, "</application>",
+              '<receiver\n'
+              '            android:name="org.microg.gms.people.ContactSyncAccountsReceiver"\n'
+              '            android:exported="false">\n'
+              '            <intent-filter>\n'
+              '                <action android:name="android.accounts.LOGIN_ACCOUNTS_CHANGED" />\n'
+              '                <action android:name="android.intent.action.BOOT_COMPLETED" />\n'
+              '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n'
+              '            </intent-filter>\n'
+              '        </receiver>\n'
+              '    ')
+          PY
+          rm -rf _oxy _self
 
       - name: Setup Java
         if: steps.tag.outputs.skip != 'true'
@@ -230,5 +296,5 @@ jobs:
           else
             gh release create "$TAG" dist/*.apk -R "$GITHUB_REPOSITORY" \
               --title "microG $TAG (no location)" \
-              --notes "Upstream $TAG with all location access removed, plus token login/export."
+              --notes "Upstream $TAG with all location access removed, plus token login/export and contacts sync."
           fi

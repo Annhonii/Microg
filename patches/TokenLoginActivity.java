@@ -33,7 +33,9 @@ import org.microg.gms.auth.AuthResponse;
 import org.microg.gms.checkin.CheckinManager;
 import org.microg.gms.checkin.LastCheckinInfo;
 import org.microg.gms.common.Constants;
+import org.microg.gms.people.ContactSyncPreferences;
 import org.microg.gms.people.PeopleManager;
+import org.microg.gms.people.sync.SyncMode;
 
 import static android.accounts.AccountManager.PACKAGE_NAME_KEY_LEGACY_NOT_VISIBLE;
 import static android.accounts.AccountManager.VISIBILITY_USER_MANAGED_VISIBLE;
@@ -48,11 +50,13 @@ import static org.microg.gms.gcm.ExtensionsKt.KEY_GCM_REGISTER_ACCOUNT_NAME;
 public class TokenLoginActivity extends Activity {
     private static final String TAG = "GmsTokenLogin";
     private static final int REQUEST_UNLOCK = 1;
+    private static final int REQUEST_CONTACTS = 2;
 
     private EditText email;
     private EditText token;
     private Button login;
     private Account pendingExport;
+    private TextView status;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -93,10 +97,53 @@ public class TokenLoginActivity extends Activity {
             layout.addView(export);
         }
 
+        Button contacts = new Button(this);
+        contacts.setText("Sync contacts now");
+        contacts.setOnClickListener(v -> syncContacts());
+        layout.addView(contacts);
+
+        status = new TextView(this);
+        layout.addView(status);
+
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.addView(layout);
         setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        showStatus();
+    }
+
+    private void showStatus() {
+        StringBuilder text = new StringBuilder();
+        for (Account account : AccountManager.get(this).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE)) {
+            ContactSyncPreferences prefs = new ContactSyncPreferences(this, account);
+            text.append(account.name).append(": ").append(prefs.getStatus().isEmpty() ? "not synced yet" : prefs.getStatus())
+                    .append(' ').append(prefs.getDiagnostic()).append('\n');
+        }
+        status.setText(text);
+    }
+
+    private void syncContacts() {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.WRITE_CONTACTS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS,
+                    android.Manifest.permission.WRITE_CONTACTS}, REQUEST_CONTACTS);
+            return;
+        }
+        for (Account account : AccountManager.get(this).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE)) {
+            new ContactSyncPreferences(this, account).configure(SyncMode.TWO_WAY, 0L, null, true);
+        }
+        toast("Sync started. Reopen this screen to see the status.");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == REQUEST_CONTACTS && results.length > 0
+                && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) syncContacts();
     }
 
     private void toast(String text) {
